@@ -31,12 +31,12 @@ TERMOS_COMPRA_VAREJO = [
     "pontos a cada real", "pts a cada real", "milhas por real", "milhas por r$"
 ]
 
-# 3. Termos de Compra de Pontos / Milhas com Desconto (foco C6 Átomos / Livelo)
+# 3. Termos de Compra de Pontos / Milhas com Desconto
 TERMOS_COMPRA_PONTOS_DESCONTO = [
     "compra de pontos", "comprar pontos", "compre pontos", "venda de pontos",
     "desconto na compra de pontos", "pontos com desconto", "milhas com desconto",
     "desconto em pontos", "desconto nos pontos", "pacote de pontos",
-    "milheiro", "pontos mais baratos", "desconto especial"
+    "milheiro", "pontos mais baratos", "desconto especial", "off"
 ]
 
 # 4. Termos Estratégicos de Clubes de Pontos e Assinaturas Rentáveis
@@ -47,7 +47,7 @@ TERMOS_CLUBES_PONTOS = [
     "adesão ao clube", "promoção do clube"
 ]
 
-# 5. Outras ações fáceis e gratuitas relevantes (sem assinaturas comerciais)
+# 5. Outras ações fáceis e gratuitas relevantes
 TERMOS_MILHAS_FACEIS = [
     "cadastre-se", "cadastro", "inscreva-se", "registro",
     "grátis", "gratuito", "sem custo", "sem gastar", "sem compra",
@@ -58,7 +58,7 @@ TERMOS_MILHAS_FACEIS = [
     "pesquisa", "responda", "questionário", "confirme seus dados"
 ]
 
-# Termos que devem ser ignorados para evitar ruído de varejo
+# Termos que devem ser ignorados para evitar ruído
 TERMOS_BLOQUEADOS = [
     "streaming", "revista", "jornal", "vinho", "café", "pet", "curso",
     "academia", "seguro", "consórcio", "cartão de crédito sem anuidade"
@@ -76,7 +76,7 @@ PROGRAMAS = {
     "accor": ("🏨 ALL ACCOR", ["all accor", "accor"])
 }
 
-BANCOS_RESTRITOS_COMPRA = ["livelo", "átomos", "atomos", "c6"]
+BANCOS_ALCANCAVEIS_C6 = ["livelo", "átomos", "atomos", "c6", "smiles", "gol", "azul", "tudoazul"]
 SINONIMOS_TAP = ["tap miles", "miles&go", "tap"]
 
 ARQUIVO_HISTORICO_TXT = "enviados.txt"
@@ -136,35 +136,54 @@ def identificar_programas(texto):
     return " | ".join(tags) if tags else "🌐 PROGRAMAS / PARCEIROS"
 
 
-def extrair_percentuais(texto):
+def extrair_percentuais_bonus(texto_lower):
+    # Busca percentuais próximos a palavras de bônus/transferência/desconto
+    padroes = [
+        r"(\d{1,3}(?:[.,]\d+)?)\s*%\s*(?:de\s+)?(?:bônus|bonus|extra|extras|desconto|off)",
+        r"(?:bônus|bonus|transferência|transfira|desconto)[^\n.]{0,35}?(\d{1,3}(?:[.,]\d+)?)\s*%"
+    ]
     valores = []
-    for match in re.finditer(r"(\d{1,3}(?:[.,]\d+)?)\s*%", texto):
-        bruto = match.group(1).replace(",", ".")
-        try:
-            num = float(bruto)
-            valores.append(num)
-        except ValueError:
-            pass
+    for padrao in padroes:
+        for m in re.finditer(padrao, texto_lower, re.IGNORECASE):
+            try:
+                valores.append(float(m.group(1).replace(",", ".")))
+            except ValueError:
+                pass
     return valores
 
 
 def eh_bonus_tap_alvo(texto_lower):
-    tem_tap = any(t in texto_lower for t in SINONIMOS_TAP)
-    if not tem_tap:
+    if not any(t in texto_lower for t in SINONIMOS_TAP):
         return False
 
-    percentuais = extrair_percentuais(texto_lower)
-    tem_faixa_alvo = any(p >= 80 for p in percentuais)
-    menciona_80_100 = bool(re.search(r"\b(80|90|100)\s*%", texto_lower))
+    percentuais = extrair_percentuais_bonus(texto_lower)
+    if any(p >= 80 for p in percentuais):
+        return True
 
-    return tem_faixa_alvo or menciona_80_100
+    # Fallback caso o texto mencione TAP + bônus de 80/90/100% sem encaixar na regex acima
+    return bool(re.search(r"\b(80|90|100)\s*%", texto_lower)) and any(
+        p in texto_lower for p in ["bônus", "bonus", "transfer", "transfira", "milhas"]
+    )
+
+
+def eh_rota_remanejamento_util(texto_lower, tem_transf, tem_compra_pontos):
+    alcancavel_pelo_c6 = any(b in texto_lower for b in BANCOS_ALCANCAVEIS_C6)
+    if not alcancavel_pelo_c6:
+        return False
+
+    percentuais = extrair_percentuais_bonus(texto_lower)
+    bonus_relevante = any(p >= 70 for p in percentuais)
+
+    # Bônus relevante em programas alcançáveis a partir do C6 ou compra de pontos com desconto
+    return (tem_transf and bonus_relevante) or (tem_compra_pontos and any(
+        b in texto_lower for b in ["livelo", "átomos", "atomos", "c6 bank", "c6"]
+    ))
 
 
 def classificar_e_validar(titulo, resumo=""):
     texto_completo = f"{titulo} {resumo}".strip()
     texto_lower = texto_completo.lower()
 
-    # Se contiver termos bloqueados de serviços irrelevantes, descarta imediatamente
     if any(bloco in texto_lower for bloco in TERMOS_BLOQUEADOS):
         return None
 
@@ -173,31 +192,35 @@ def classificar_e_validar(titulo, resumo=""):
     tem_compra_pontos = any(p in texto_lower for p in TERMOS_COMPRA_PONTOS_DESCONTO)
     tem_clube = any(cl in texto_lower for cl in TERMOS_CLUBES_PONTOS)
     tem_facil = any(f in texto_lower for f in TERMOS_MILHAS_FACEIS)
-    is_meu_banco = any(b in texto_lower for b in BANCOS_RESTRITOS_COMPRA)
+    is_meu_banco = any(b in texto_lower for b in ["livelo", "átomos", "atomos", "c6 bank", "c6"])
 
-    # Prioridade máxima: bônus alto para TAP Miles&Go (meta da viagem a Roma)
+    # 1. Alvo direto TAP com bônus alto
     if eh_bonus_tap_alvo(texto_lower):
         return "🎯 ALVO TAP MILES&GO (BÔNUS 80%–100%+)"
 
-    # Compra de pontos com desconto no C6 Átomos ou Livelo (meta dos ~56k pontos extras)
+    # 2. Compra de pontos com desconto em C6 / Livelo
     if tem_compra_pontos and is_meu_banco:
         return "💳 COMPRA DE PONTOS COM DESCONTO (C6 / LIVELO)"
 
-    # 1. Clube de Pontos e Assinaturas Estratégicas
+    # 3. Remanejamento / bônus relevante em programas alcançáveis via C6
+    if eh_rota_remanejamento_util(texto_lower, tem_transf, tem_compra_pontos):
+        return "🔀 REMANEJAMENTO / BÔNUS VIA C6 & PARCEIROS"
+
+    # 4. Clube de Pontos e Assinaturas Estratégicas
     if tem_clube:
         return "🧩 CLUBE DE PONTOS & ASSINATURA ESTRATÉGICA"
 
-    # 2. Transferência Bonificada
+    # 5. Transferência Bonificada geral
     if tem_transf and not tem_varejo:
         return "🔄 TRANSFERÊNCIA BONIFICADA"
 
-    # 3. Compra Bonificada no Varejo (Restrita a Livelo / C6 Átomos)
+    # 6. Compra Bonificada no Varejo (Restrita a Livelo / C6 Átomos)
     if tem_varejo and not tem_transf:
         if is_meu_banco:
             return "🛍️ COMPRA BONIFICADA (PONTOS POR REAL)"
         return None
 
-    # 4. Ações Gratuitas e Milhas Fáceis
+    # 7. Ações Gratuitas e Milhas Fáceis
     if tem_facil and not tem_varejo:
         return "🎁 MILHAS FÁCEIS & BÔNUS GRATUITOS"
 
@@ -205,10 +228,16 @@ def classificar_e_validar(titulo, resumo=""):
 
 
 def extrair_detalhe(texto):
-    match_bonus_pct = re.search(r"(\d{1,3}(?:[.,]\d+)?)\s*%\s*(?:de\s+)?(?:bônus|bonus|desconto|off)?", texto, re.IGNORECASE)
+    texto_lower = texto.lower()
+    pcts_bonus = extrair_percentuais_bonus(texto_lower)
+    if pcts_bonus:
+        maior_pct = max(pcts_bonus)
+        formatado = str(int(maior_pct)) if maior_pct.is_integer() else str(maior_pct)
+        return f"Até {formatado}% (bônus / desconto)"
+
+    match_bonus_pct = re.search(r"(\d{1,3}(?:[.,]\d+)?)\s*%", texto)
     if match_bonus_pct:
-        pct = match_bonus_pct.group(1)
-        return f"Até {pct}% (bônus / desconto)"
+        return f"Até {match_bonus_pct.group(1)}% no post"
 
     match_pts = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:pontos|pts)", texto, re.IGNORECASE)
     if match_pts:
