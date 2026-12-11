@@ -17,11 +17,12 @@ FEEDS = [
     "https://pontospravoar.com/feed/"
 ]
 
-# 1. Termos de Transferência Bonificada
+# 1. Termos de Transferência Bonificada e Multiplicadores
 TERMOS_TRANSFERENCIA = [
     "transferência", "transfira", "transferir", "bônus", "% de bônus",
     "bonificada", "bonificação", "bonificados", "pontos bônus", "milhas bônus",
-    "conversão bonificada", "converta", "pontos extras", "milhas extras"
+    "conversão bonificada", "converta", "pontos extras", "milhas extras",
+    "multiplicador", "dobro de milhas", "dobro de pontos", "em dobro"
 ]
 
 # 2. Termos de Compras no Varejo (Pontos por R$)
@@ -41,13 +42,20 @@ TERMOS_COMPRA_PONTOS_DESCONTO = [
 
 # 4. Termos Estratégicos de Clubes de Pontos e Assinaturas Rentáveis
 TERMOS_CLUBES_PONTOS = [
-    "clube livelo", "clube smiles", "clube azul", "clube c6",
-    "assine o clube", "assinatura do clube", "bônus no clube",
+    "clube livelo", "clube smiles", "clube azul", "clube c6", "club tap",
+    "clube tap", "assine o clube", "assinatura do clube", "bônus no clube",
     "upgrade de clube", "milhas no clube", "pontos no clube",
-    "adesão ao clube", "promoção do clube"
+    "adesão ao clube", "promoção do clube", "assinatura de clube"
 ]
 
-# 5. Outras ações fáceis e gratuitas relevantes
+# 5. Sinais de bônus imediato ou prazo mais curto em clubes
+TERMOS_CLUBE_BONUS_RAPIDO = [
+    "na hora", "imediato", "imediata", "imediatamente", "na adesão",
+    "ao assinar", "adesão", "6 meses", "até 6 meses", "prazo curto",
+    "parcelas menores", "bônus extra", "milhas bônus"
+]
+
+# 6. Outras ações fáceis e gratuitas relevantes
 TERMOS_MILHAS_FACEIS = [
     "cadastre-se", "cadastro", "inscreva-se", "registro",
     "grátis", "gratuito", "sem custo", "sem gastar", "sem compra",
@@ -78,6 +86,7 @@ PROGRAMAS = {
 
 BANCOS_ALCANCAVEIS_C6 = ["livelo", "átomos", "atomos", "c6", "smiles", "gol", "azul", "tudoazul"]
 SINONIMOS_TAP = ["tap miles", "miles&go", "tap"]
+SINONIMOS_C6 = ["átomos", "atomos", "c6 bank", "c6"]
 
 ARQUIVO_HISTORICO_TXT = "enviados.txt"
 ARQUIVO_HISTORICO_CSV = "historico_alertas.csv"
@@ -137,33 +146,40 @@ def identificar_programas(texto):
 
 
 def extrair_percentuais_bonus(texto_lower):
-    # Busca percentuais próximos a palavras de bônus/transferência/desconto
     padroes = [
-        r"(\d{1,3}(?:[.,]\d+)?)\s*%\s*(?:de\s+)?(?:bônus|bonus|extra|extras|desconto|off)",
-        r"(?:bônus|bonus|transferência|transfira|desconto)[^\n.]{0,35}?(\d{1,3}(?:[.,]\d+)?)\s*%"
+        r"(\d{1,3}(?:[.,]\d+)?)\s*%\s*(?:de\s+)?(?:bônus|bonus|extra|extras|desconto|off)?",
+        r"(?:bônus|bonus|transferência|transfira|bonificação|desconto)[^\n.]{0,50}?(\d{1,3}(?:[.,]\d+)?)\s*%"
     ]
     valores = []
     for padrao in padroes:
         for m in re.finditer(padrao, texto_lower, re.IGNORECASE):
             try:
-                valores.append(float(m.group(1).replace(",", ".")))
+                val = float(m.group(1).replace(",", "."))
+                if 0 < val <= 300:
+                    valores.append(val)
             except ValueError:
                 pass
     return valores
 
 
-def eh_bonus_tap_alvo(texto_lower):
-    if not any(t in texto_lower for t in SINONIMOS_TAP):
+def tem_multiplicador_ou_bonus(texto_lower):
+    if extrair_percentuais_bonus(texto_lower):
+        return True
+    sinais = [
+        "bônus", "bonus", "bonificação", "bonificada", "bonificados",
+        "dobro de milhas", "dobro de pontos", "em dobro", "multiplicador",
+        "milhas extras", "pontos extras"
+    ]
+    return any(s in texto_lower for s in sinais)
+
+
+def eh_bonus_tap_qualquer(texto_lower, tem_transf):
+    tem_tap = any(t in texto_lower for t in SINONIMOS_TAP)
+    if not tem_tap:
         return False
 
-    percentuais = extrair_percentuais_bonus(texto_lower)
-    if any(p >= 80 for p in percentuais):
-        return True
-
-    # Fallback caso o texto mencione TAP + bônus de 80/90/100% sem encaixar na regex acima
-    return bool(re.search(r"\b(80|90|100)\s*%", texto_lower)) and any(
-        p in texto_lower for p in ["bônus", "bonus", "transfer", "transfira", "milhas"]
-    )
+    # Aceita qualquer bônus/multiplicador na TAP ou transferência envolvendo TAP
+    return tem_multiplicador_ou_bonus(texto_lower) or tem_transf
 
 
 def eh_rota_remanejamento_util(texto_lower, tem_transf, tem_compra_pontos):
@@ -171,13 +187,19 @@ def eh_rota_remanejamento_util(texto_lower, tem_transf, tem_compra_pontos):
     if not alcancavel_pelo_c6:
         return False
 
-    percentuais = extrair_percentuais_bonus(texto_lower)
-    bonus_relevante = any(p >= 70 for p in percentuais)
+    return (tem_transf and tem_multiplicador_ou_bonus(texto_lower)) or (
+        tem_compra_pontos and any(b in texto_lower for b in ["livelo", "átomos", "atomos", "c6 bank", "c6"])
+    )
 
-    # Bônus relevante em programas alcançáveis a partir do C6 ou compra de pontos com desconto
-    return (tem_transf and bonus_relevante) or (tem_compra_pontos and any(
-        b in texto_lower for b in ["livelo", "átomos", "atomos", "c6 bank", "c6"]
-    ))
+
+def eh_clube_bonus_rapido(texto_lower):
+    menciona_clube = any(cl in texto_lower for cl in TERMOS_CLUBES_PONTOS) or (
+        "clube" in texto_lower and any(p in texto_lower for p in ["milhas", "pontos", "assine", "assinatura"])
+    )
+    if not menciona_clube:
+        return False
+
+    return any(sinal in texto_lower for sinal in TERMOS_CLUBE_BONUS_RAPIDO)
 
 
 def classificar_e_validar(titulo, resumo=""):
@@ -193,34 +215,41 @@ def classificar_e_validar(titulo, resumo=""):
     tem_clube = any(cl in texto_lower for cl in TERMOS_CLUBES_PONTOS)
     tem_facil = any(f in texto_lower for f in TERMOS_MILHAS_FACEIS)
     is_meu_banco = any(b in texto_lower for b in ["livelo", "átomos", "atomos", "c6 bank", "c6"])
+    tem_c6 = any(b in texto_lower for b in SINONIMOS_C6)
 
-    # 1. Alvo direto TAP com bônus alto
-    if eh_bonus_tap_alvo(texto_lower):
-        return "🎯 ALVO TAP MILES&GO (BÔNUS 80%–100%+)"
+    # 1. Qualquer bônus ou transferência na TAP (com destaque se citar C6/Átomos)
+    if eh_bonus_tap_qualquer(texto_lower, tem_transf):
+        if tem_c6:
+            return "🎯 ALVO C6 → TAP MILES&GO (QUALQUER BÔNUS)"
+        return "🎯 ALVO TAP MILES&GO (QUALQUER BÔNUS)"
 
     # 2. Compra de pontos com desconto em C6 / Livelo
     if tem_compra_pontos and is_meu_banco:
         return "💳 COMPRA DE PONTOS COM DESCONTO (C6 / LIVELO)"
 
-    # 3. Remanejamento / bônus relevante em programas alcançáveis via C6
+    # 3. Clube com bônus imediato ou prazo mais curto
+    if eh_clube_bonus_rapido(texto_lower):
+        return "⚡ CLUBE COM BÔNUS IMEDIATO / PRAZO CURTO"
+
+    # 4. Remanejamento / bônus em programas alcançáveis via C6
     if eh_rota_remanejamento_util(texto_lower, tem_transf, tem_compra_pontos):
         return "🔀 REMANEJAMENTO / BÔNUS VIA C6 & PARCEIROS"
 
-    # 4. Clube de Pontos e Assinaturas Estratégicas
+    # 5. Clube de Pontos e Assinaturas Estratégicas
     if tem_clube:
         return "🧩 CLUBE DE PONTOS & ASSINATURA ESTRATÉGICA"
 
-    # 5. Transferência Bonificada geral
+    # 6. Transferência Bonificada geral
     if tem_transf and not tem_varejo:
         return "🔄 TRANSFERÊNCIA BONIFICADA"
 
-    # 6. Compra Bonificada no Varejo (Restrita a Livelo / C6 Átomos)
+    # 7. Compra Bonificada no Varejo (Restrita a Livelo / C6 Átomos)
     if tem_varejo and not tem_transf:
         if is_meu_banco:
             return "🛍️ COMPRA BONIFICADA (PONTOS POR REAL)"
         return None
 
-    # 7. Ações Gratuitas e Milhas Fáceis
+    # 8. Ações Gratuitas e Milhas Fáceis
     if tem_facil and not tem_varejo:
         return "🎁 MILHAS FÁCEIS & BÔNUS GRATUITOS"
 
@@ -229,15 +258,25 @@ def classificar_e_validar(titulo, resumo=""):
 
 def extrair_detalhe(texto):
     texto_lower = texto.lower()
+
     pcts_bonus = extrair_percentuais_bonus(texto_lower)
     if pcts_bonus:
         maior_pct = max(pcts_bonus)
         formatado = str(int(maior_pct)) if maior_pct.is_integer() else str(maior_pct)
-        return f"Até {formatado}% (bônus / desconto)"
+        return f"Até {formatado}% (bônus / multiplicador)"
 
-    match_bonus_pct = re.search(r"(\d{1,3}(?:[.,]\d+)?)\s*%", texto)
-    if match_bonus_pct:
-        return f"Até {match_bonus_pct.group(1)}% no post"
+    if "dobro" in texto_lower or "em dobro" in texto_lower:
+        return "Em dobro / 2x (multiplicador)"
+
+    match_mult = re.search(r"\b(\d+(?:[.,]\d+)?)\s*x\b", texto_lower)
+    if match_mult:
+        return f"Multiplicador {match_mult.group(1)}x"
+
+    if eh_clube_bonus_rapido(texto_lower):
+        match_milhas = re.search(r"(\d{1,3}(?:[.,]\d{3})*)\s*(?:mil\s+)?(?:milhas|pontos)", texto, re.IGNORECASE)
+        if match_milhas:
+            return f"Clube / Bônus rápido: {match_milhas.group(0)}"
+        return "Clube com bônus imediato / prazo curto"
 
     match_pts = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:pontos|pts)", texto, re.IGNORECASE)
     if match_pts:
